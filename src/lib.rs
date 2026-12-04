@@ -34,6 +34,7 @@
 //! states: ignored, where present, or required end to end.
 
 use authenticate::clock::Clock;
+use authenticate::mechanism;
 #[cfg(feature = "hybrid")]
 pub use authenticate::x509::alt::Hybrid;
 use authenticate::x509::{Anchors, Chain, Revocation, Usage, name, possessed, verify};
@@ -42,7 +43,7 @@ use context::Verified;
 use context::property;
 use identify::Presented;
 use identify::evidence::{self, CERTIFICATE_CHAIN};
-use xcore::{Mechanism, mechanism};
+use xcore::Mechanism;
 
 /// The certificate authenticator: the anchors the node holds and what it
 /// requires of a chain.
