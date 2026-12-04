@@ -3,7 +3,7 @@ name = "xmip-core-authenticate-certificate"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-repository = "https://github.com/IlleNilsson/xmip-core-authenticate-certificate"
+repository = "https://github.com/xmip-io/xmip-core-authenticate-certificate"
 description = "Authenticate by certificate: verifies a certificate chain to a configured trust anchor, validity and revocation as ADR-0033 says."
 publish.workspace = true
 

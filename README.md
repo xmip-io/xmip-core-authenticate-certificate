@@ -2,7 +2,7 @@
 
 Authenticate by certificate: verifies a certificate chain to a configured
 trust anchor, validity and revocation as ADR-0033 says. A technology of
-[xmip-core-authenticate](https://github.com/IlleNilsson/xmip-core-authenticate).
+[xmip-core-authenticate](https://github.com/xmip-io/xmip-core-authenticate).
 
 The first gate (`identify/certificate`) read the peer certificate's subject
 and presented it, with the chain the peer sent riding as the
@@ -81,4 +81,4 @@ proof is refused by name; a hybrid chain is proven where required and a
 classical one is not; a smart-card certificate proves its user principal
 name in either spelling.
 The included workflow is manual-only and calls the versioned shared workflow
-at `IlleNilsson/.github@v1`.
+at `xmip-io/.github@v1`.
