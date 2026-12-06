@@ -38,6 +38,10 @@ server's, and is refused as a client's. `.for_usage(Usage::Any)` admits any
 purpose, where a profile such as S/MIME names another. A certificate the
 handshake itself proved is `mutual-tls`, the sibling's.
 
+This module is inward alone: it presents nothing. A client certificate Xmip
+presents in a TLS handshake is `mutual-tls`'s presenter. `xmip-service`
+does not link it (open problem 33).
+
 ## Configuration
 
 `Verifier::new(anchors)` with the anchors as PEM, then `.revoking(lists)`
@@ -61,8 +65,9 @@ amendment 2026-09-18).
 
 ## Dependencies
 
-Its capability with the `x509` feature on, `context` for `Verified` and
-`xmip-core` for the mechanism. The chain walk, the names and the revocation
+Its capability with the `x509` feature on, `identify` for the names a claim
+carries across the gates (`identify::evidence`), `context` for `Verified`
+and `xmip-core` for the mechanism's type. The chain walk, the names and the revocation
 lists are the capability's, shared with `mutual-tls` (ADR-0044); the crypto
 beneath is webpki over ring, the one place the estate admits it (ADR-0033).
 The tests mint their own chains through the capability's `mint` feature,
