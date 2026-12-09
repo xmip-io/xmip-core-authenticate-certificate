@@ -42,7 +42,7 @@ use authenticate::{AuthenticateError, Authenticator};
 use context::Verified;
 use context::property;
 use identify::Presented;
-use identify::evidence::{self, CERTIFICATE_CHAIN};
+use identify::evidence::CERTIFICATE_CHAIN;
 use xcore::Mechanism;
 
 /// The certificate authenticator: the anchors the node holds and what it
@@ -110,11 +110,9 @@ impl Authenticator for Verifier {
     }
 
     fn verify(&self, presented: &Presented) -> Result<Verified, AuthenticateError> {
-        let pem = presented
-            .proof(evidence::CERTIFICATE_CHAIN)
-            .ok_or_else(|| {
-                AuthenticateError::new(format!("no {CERTIFICATE_CHAIN} proof was presented"))
-            })?;
+        let pem = presented.proof(CERTIFICATE_CHAIN).ok_or_else(|| {
+            AuthenticateError::new(format!("no {CERTIFICATE_CHAIN} proof was presented"))
+        })?;
         let chain = Chain::from_pem(pem)?;
 
         let path = verify(
@@ -156,6 +154,7 @@ impl Authenticator for Verifier {
 mod tests {
     use super::*;
     use authenticate::x509::mint::{Authority, Issued, content_digest, signed_attributes};
+    use identify::evidence;
 
     const NOW: i64 = 1_800_000_000;
     const DAY: i64 = 86_400;
@@ -178,7 +177,7 @@ mod tests {
     /// The claim as anyone who saw the certificate could present it.
     fn chain_only(issued: &Issued, subject: &str) -> Presented {
         Presented::passed(mechanism::certificate(), subject)
-            .with_proof(evidence::CERTIFICATE_CHAIN, &issued.pem)
+            .with_proof(CERTIFICATE_CHAIN, &issued.pem)
     }
 
     #[test]
@@ -310,7 +309,7 @@ mod tests {
         let signature =
             rcgen::SigningKey::sign(&key, &attributes).expect("the server's key should sign");
         let claim = Presented::passed(mechanism::certificate(), "CN=party-x.example")
-            .with_proof(evidence::CERTIFICATE_CHAIN, server.pem())
+            .with_proof(CERTIFICATE_CHAIN, server.pem())
             .with_proof(
                 evidence::CERTIFICATE_SIGNATURE,
                 codec::base64::encode(&signature),
@@ -422,9 +421,6 @@ mod tests {
         let failure = verifier(&root)
             .verify(&claim)
             .expect_err("a claim without the chain proof should be refused");
-        assert!(
-            failure.message.contains(evidence::CERTIFICATE_CHAIN),
-            "{failure}"
-        );
+        assert!(failure.message.contains(CERTIFICATE_CHAIN), "{failure}");
     }
 }
