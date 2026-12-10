@@ -42,11 +42,12 @@ use authenticate::{AuthenticateError, Authenticator};
 use context::Verified;
 use context::property;
 use identify::Presented;
-use identify::evidence::{self, CERTIFICATE_CHAIN};
+use identify::evidence::CERTIFICATE_CHAIN;
 use xcore::Mechanism;
 
 /// The certificate authenticator: the anchors the node holds and what it
 /// requires of a chain.
+#[derive(Debug)]
 pub struct Verifier {
     anchors: Anchors,
     revocation: Option<Revocation>,
@@ -109,11 +110,9 @@ impl Authenticator for Verifier {
     }
 
     fn verify(&self, presented: &Presented) -> Result<Verified, AuthenticateError> {
-        let pem = presented
-            .proof(evidence::CERTIFICATE_CHAIN)
-            .ok_or_else(|| {
-                AuthenticateError::new(format!("no {CERTIFICATE_CHAIN} proof was presented"))
-            })?;
+        let pem = presented.proof(CERTIFICATE_CHAIN).ok_or_else(|| {
+            AuthenticateError::new(format!("no {CERTIFICATE_CHAIN} proof was presented"))
+        })?;
         let chain = Chain::from_pem(pem)?;
 
         let path = verify(
@@ -155,12 +154,14 @@ impl Authenticator for Verifier {
 mod tests {
     use super::*;
     use authenticate::x509::mint::{Authority, Issued, content_digest, signed_attributes};
+    use identify::evidence;
 
     const NOW: i64 = 1_800_000_000;
     const DAY: i64 = 86_400;
 
     fn verifier(root: &Authority) -> Verifier {
-        Verifier::new(Anchors::from_pem(&root.pem()).expect("anchors")).with_clock(|| NOW)
+        let anchors = Anchors::from_pem(&root.pem()).expect("the root should read as an anchor");
+        Verifier::new(anchors).with_clock(|| NOW)
     }
 
     /// What one arrival carried, which its sender signs.
@@ -176,7 +177,7 @@ mod tests {
     /// The claim as anyone who saw the certificate could present it.
     fn chain_only(issued: &Issued, subject: &str) -> Presented {
         Presented::passed(mechanism::certificate(), subject)
-            .with_proof(evidence::CERTIFICATE_CHAIN, &issued.pem)
+            .with_proof(CERTIFICATE_CHAIN, &issued.pem)
     }
 
     #[test]
@@ -190,7 +191,7 @@ mod tests {
 
         let forwarded = verifier(&root)
             .verify(&chain_only(&issued, subject))
-            .expect_err("no possession");
+            .expect_err("a chain without possession should be refused");
         assert!(
             forwarded.message.contains(evidence::CERTIFICATE_SIGNATURE),
             "{forwarded}"
@@ -200,7 +201,7 @@ mod tests {
         let forged = someone_else.possessing(chain_only(&issued, subject), ARRIVED);
         let failure = verifier(&root)
             .verify(&forged)
-            .expect_err("another key signed it");
+            .expect_err("a signature by another key should be refused");
         assert!(failure.message.contains("certificate's key"), "{failure}");
 
         // The holder's own signature and the attributes it covers, both
@@ -213,24 +214,24 @@ mod tests {
                 evidence::CERTIFICATE_SIGNATURE,
                 earlier
                     .proof(evidence::CERTIFICATE_SIGNATURE)
-                    .expect("signed"),
+                    .expect("the earlier arrival should carry a signature"),
             )
             .with_proof(
                 evidence::CERTIFICATE_SIGNED,
                 earlier
                     .proof(evidence::CERTIFICATE_SIGNED)
-                    .expect("covered"),
+                    .expect("the earlier arrival should carry what its signature covers"),
             )
             .with_proof(evidence::CERTIFICATE_DIGEST, codec::base64::encode(&this));
         let failure = verifier(&root)
             .verify(&replayed)
-            .expect_err("over another arrival");
+            .expect_err("a signature over another arrival should be refused");
         assert!(failure.message.contains("another arrival"), "{failure}");
 
         assert_eq!(
             verifier(&root)
                 .verify(&presented(&issued, subject))
-                .expect("its holder"),
+                .expect("the holder's own signature should prove it"),
             Verified::Proven
         );
     }
@@ -243,7 +244,7 @@ mod tests {
 
         let verified = verifier(&root)
             .verify(&presented(&issued, "O=Party X, CN=party-x.example"))
-            .expect("proven");
+            .expect("a chain to a held anchor naming the claim should be proven");
         assert_eq!(verified, Verified::Proven);
     }
 
@@ -254,7 +255,7 @@ mod tests {
 
         let failure = verifier(&root)
             .verify(&presented(&issued, "CN=party-y.example,O=Party X"))
-            .expect_err("refused");
+            .expect_err("the claim should be refused");
         assert!(failure.message.contains("does not name"), "{failure}");
     }
 
@@ -265,7 +266,7 @@ mod tests {
 
         let failure = verifier(&root)
             .verify(&presented(&issued, "CN=party-x.example,O=Party X"))
-            .expect_err("refused");
+            .expect_err("the claim should be refused");
         assert!(failure.message.contains("expired"), "{failure}");
     }
 
@@ -273,12 +274,13 @@ mod tests {
     fn a_revoked_certificate_is_refused_where_a_list_is_held() {
         let root = Authority::root("Party Root");
         let issued = root.issue("party-x.example", NOW - DAY, NOW + DAY);
-        let lists = Revocation::from_pem(&root.crl(&[&issued], NOW)).expect("a list");
+        let lists =
+            Revocation::from_pem(&root.crl(&[&issued], NOW)).expect("the minted list should read");
 
         let failure = verifier(&root)
             .revoking(lists)
             .verify(&presented(&issued, "CN=party-x.example,O=Party X"))
-            .expect_err("refused");
+            .expect_err("the claim should be refused");
         assert!(failure.message.contains("revoked"), "{failure}");
     }
 
@@ -288,22 +290,26 @@ mod tests {
             BasicConstraints, CertificateParams, CertifiedIssuer, DnType, ExtendedKeyUsagePurpose,
             IsCa, KeyPair,
         };
-        let mut params = CertificateParams::new(Vec::<String>::new()).expect("params");
+        let mut params = CertificateParams::new(Vec::<String>::new())
+            .expect("an authority's params should be made");
         params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-        let key = KeyPair::generate().expect("a key");
-        let root = CertifiedIssuer::self_signed(params, key).expect("a root");
-        let mut params =
-            CertificateParams::new(vec!["party-x.example".to_string()]).expect("params");
+        let key = KeyPair::generate().expect("a key pair should generate");
+        let root = CertifiedIssuer::self_signed(params, key).expect("the root should sign itself");
+        let mut params = CertificateParams::new(vec!["party-x.example".to_string()])
+            .expect("a server's params should be made");
         params
             .distinguished_name
             .push(DnType::CommonName, "party-x.example");
         params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
-        let key = KeyPair::generate().expect("a key");
-        let server = params.signed_by(&key, &root).expect("a server's");
+        let key = KeyPair::generate().expect("a key pair should generate");
+        let server = params
+            .signed_by(&key, &root)
+            .expect("the root should sign the server's certificate");
         let attributes = signed_attributes(ARRIVED);
-        let signature = rcgen::SigningKey::sign(&key, &attributes).expect("signed");
+        let signature =
+            rcgen::SigningKey::sign(&key, &attributes).expect("the server's key should sign");
         let claim = Presented::passed(mechanism::certificate(), "CN=party-x.example")
-            .with_proof(evidence::CERTIFICATE_CHAIN, server.pem())
+            .with_proof(CERTIFICATE_CHAIN, server.pem())
             .with_proof(
                 evidence::CERTIFICATE_SIGNATURE,
                 codec::base64::encode(&signature),
@@ -316,12 +322,12 @@ mod tests {
                 evidence::CERTIFICATE_DIGEST,
                 codec::base64::encode(&content_digest(ARRIVED)),
             );
-        let anchors = || Anchors::from_pem(&root.pem()).expect("anchors");
+        let anchors = || Anchors::from_pem(&root.pem()).expect("the root should read as an anchor");
 
         let failure = Verifier::new(anchors())
             .with_clock(|| NOW)
             .verify(&claim)
-            .expect_err("a server's, not a client's");
+            .expect_err("a server's certificate should be refused as a client's");
         assert!(
             failure.message.contains("client authentication"),
             "{failure}"
@@ -331,7 +337,7 @@ mod tests {
             .for_usage(Usage::Any)
             .with_clock(|| NOW)
             .verify(&claim)
-            .expect("any usage, as configured");
+            .expect("a server's certificate should be proven where any usage is said");
         assert_eq!(verified, Verified::Proven);
     }
 
@@ -339,7 +345,7 @@ mod tests {
     fn a_fingerprint_the_transport_reported_must_be_of_the_leaf() {
         let root = Authority::root("Party Root");
         let issued = root.issue("party-x.example", NOW - DAY, NOW + DAY);
-        let chain = Chain::from_pem(&issued.pem).expect("a chain");
+        let chain = Chain::from_pem(&issued.pem).expect("the minted chain should read");
 
         verifier(&root)
             .verify(
@@ -348,14 +354,14 @@ mod tests {
                     chain.fingerprint().to_uppercase(),
                 ),
             )
-            .expect("the leaf's own");
+            .expect("the leaf's own fingerprint, in any case, should be taken");
 
         let failure = verifier(&root)
             .verify(
                 &presented(&issued, "CN=party-x.example,O=Party X")
                     .with_evidence(property::TLS_PEER_FINGERPRINT, "SHA256:ab12"),
             )
-            .expect_err("refused");
+            .expect_err("the claim should be refused");
         assert!(failure.message.contains("fingerprint"), "{failure}");
     }
 
@@ -369,18 +375,18 @@ mod tests {
         verifier(&root)
             .requiring(Hybrid::Required)
             .verify(&claim)
-            .expect("quantum-safe end to end");
+            .expect("a hybrid chain should be proven where required");
 
         let classical = Authority::root("Party Root");
         let issued = classical.issue("party-x.example", NOW - DAY, NOW + DAY);
         let claim = presented(&issued, "CN=party-x.example,O=Party X");
         verifier(&classical)
             .verify(&claim)
-            .expect("where present, nothing to check");
+            .expect("a classical chain should be proven where present, nothing to check");
         let failure = verifier(&classical)
             .requiring(Hybrid::Required)
             .verify(&claim)
-            .expect_err("required");
+            .expect_err("a classical chain should be refused where required");
         assert!(
             failure.message.contains("no alternative signature"),
             "{failure}"
@@ -397,13 +403,13 @@ mod tests {
         for spelling in ["jane@party-x.example", "PARTY-X.EXAMPLE\\jane"] {
             let verified = verifier(&root)
                 .verify(&presented(&issued, spelling))
-                .expect("the same account");
+                .expect("either spelling of the same account should be proven");
             assert_eq!(verified, Verified::Proven, "{spelling}");
         }
 
         let failure = verifier(&root)
             .verify(&presented(&issued, "john@party-x.example"))
-            .expect_err("another account");
+            .expect_err("another account should be refused");
         assert!(failure.message.contains("does not name"), "{failure}");
     }
 
@@ -412,10 +418,9 @@ mod tests {
         let root = Authority::root("Party Root");
         let claim = Presented::passed(mechanism::certificate(), "CN=party-x.example");
 
-        let failure = verifier(&root).verify(&claim).expect_err("no proof");
-        assert!(
-            failure.message.contains(evidence::CERTIFICATE_CHAIN),
-            "{failure}"
-        );
+        let failure = verifier(&root)
+            .verify(&claim)
+            .expect_err("a claim without the chain proof should be refused");
+        assert!(failure.message.contains(CERTIFICATE_CHAIN), "{failure}");
     }
 }
